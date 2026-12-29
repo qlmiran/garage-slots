@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Гараж · Расписание постов</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f6;color:#193336;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:26px 24px 48px}
+header,nav,.row,.fields,.switch{display:flex;align-items:center;gap:10px}header,.row{justify-content:space-between}
+header{font-weight:750;font-size:22px}svg{vertical-align:middle;background:#08685d;border-radius:12px;padding:7px;margin-right:9px}
+h1{font-size:30px;letter-spacing:-1px;margin:26px 0 18px}h2{font-size:21px;margin:0}
+small,label,p,#windows{font-size:14px;color:#506669;font-weight:500}p{margin:12px 0}
+section,form{background:white;border:1px solid #d9e3e2;border-radius:18px;padding:22px;min-width:0}
+article{display:grid;grid-template-columns:1.1fr 1fr;gap:18px;margin-top:18px}
+input,select,button{font:inherit;color:inherit;border:1px solid #bccdcb;border-radius:9px;background:white;padding:9px 11px;min-height:44px;min-width:0}
+button{cursor:pointer;font-weight:600}button:hover{filter:brightness(.94)}button:disabled{opacity:.5;cursor:wait}
+:focus-visible{outline:3px solid #326ed1;outline-offset:3px}
+label{display:block;margin-top:12px;flex:1;min-width:0}form input,select{display:block;width:100%;margin-top:4px;color:#193336;font-size:16px}
+.primary,#race{width:100%;background:#08685d;color:white;border:0;margin-top:15px;padding:12px}
+#race{background:#24464e}.switch{margin:0;flex:none;cursor:pointer}.switch input{accent-color:#ad5017;width:20px;margin:0}
+#note{padding:12px;background:#edf6f3;border-radius:10px}body:has(#demo:checked) #note{background:#fff0db;color:#844114}
+#answers div{padding:12px 0;border-bottom:1px solid #d9e3e2;font-size:15px;overflow-wrap:anywhere}
+#message,#windows{margin-top:10px;color:#09685d}#message.bad{color:#a32528}#message:empty{display:none}
+#board{font-size:14px;font-weight:600;padding-right:10px}.track{position:relative;margin-left:70px}
+.track b{position:absolute;right:100%;width:70px;top:50%;transform:translateY(-50%)}
+.axis{height:28px;color:#5d7174;font-size:12px}.axis span{position:absolute;transform:translateX(-50%)}
+.lane{background:linear-gradient(to right,#d5e1df 1px,transparent 1px) 0 0/var(--unit) 100%,#f1f6f5;border-right:1px solid #d5e1df;margin-bottom:7px}
+.slot{position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 4px;background:#bce8dc;color:#114e46;border:1px solid white;min-height:40px;height:40px;border-radius:7px}
+.slot.extra{background:#ffe1bb;color:#753b12}
+@media(max-width:760px){main{padding:16px}article{grid-template-columns:1fr}.date{display:block}nav{margin-bottom:16px}
+h1{font-size:26px;margin:18px 0 10px}nav input{flex:1}section,form{padding:16px}.track{margin-left:54px}.track b{width:54px}
+#board{font-size:12px}.slot{padding:0;font-size:11px}h2{font-size:19px}}
+</style>
+<main>
+<header><div><svg width="42" height="42" viewBox="0 0 32 32" fill="none" stroke="white" stroke-width="2" stroke-linejoin="round" aria-hidden="true">
+<path d="M4 20v-7l4-8h16l4 8v7zM4 13h24M8 16h4m8 0h4M8 20v3m16-3v3M2 24h28M16 24v6"/></svg>Гараж</div><small id="hours"></small></header>
+<div class="row date"><h1>Расписание постов</h1>
+<nav><button id="prev" aria-label="Предыдущий день">←</button><input id="day" type="date" aria-label="Дата"><button id="next" aria-label="Следующий день">→</button></nav></div>
+<section><div id="board"></div><small>Нажмите на запись, чтобы посмотреть детали или отменить её.</small></section>
+<article>
+<form id="form"><h2>Новая запись</h2>
+<label>Услуга<select id="service"></select></label>
+<div class="fields"><label>Пост<select id="post"></select></label><label>Начало<input type="time" id="time" required></label></div>
+<div id="windows"></div>
+<label>Имя клиента<input id="client" maxlength="80" required placeholder="Введите имя"></label>
+<button class="primary">Записаться</button></form>
+<section><div class="row"><h2>Два клиента</h2><label class="switch"><input type="checkbox" role="switch" id="demo">без защиты</label></div>
+<p id="note"></p><p>Оба клиента выбрали услугу, пост и время из формы. Вместо имени используем «Клиент 1» и «Клиент 2».</p>
+<button id="race">Отправить два запроса сразу</button><div id="answers" aria-live="polite"></div>
+</section></article><p id="message" role="status"></p>
+</main>
+<script>
+const el=id=>document.getElementById(id), day=el('day'), service=el('service'), post=el('post'), time=el('time'), demo=el('demo')
+let config, windows=[]
+function add(parent, tag, text, css=''){
+  const node=document.createElement(tag)
+  node.textContent=text; node.className=css; parent.append(node); return node
+}
+async function api(path, body, pair){
+  const url=new URL(path,location.href)
+  if(demo.checked) url.searchParams.set('demo',1)
+  const res=await fetch(url,body && {method:'POST',body:JSON.stringify(body),headers:{'Content-Type':'application/json'}})
+  const data=await res.json()
+  if(!res.ok && !pair) throw Error(data.error)
+  return body ? res.status+' · '+(data.error || (data.id ? 'Запись №'+data.id : 'Запись отменена')) : data
+}
+async function run(action){
+  const controls=document.querySelectorAll('button,select,input'), active=document.activeElement
+  controls.forEach(c=>c.disabled=true)
+  el('message').textContent=''; el('message').className=''
+  try{await action()}catch(error){el('message').textContent=error.message; el('message').className='bad'}
+  // После отмены нажатой кнопки уже нет на странице, тогда возвращаемся к дате.
+  finally{controls.forEach(c=>c.disabled=false); (active.isConnected?active:day).focus()}
+}
+function draw(rows){
+  const board=el('board'), {opening,closing,posts}=config, hours=closing-opening
+  board.replaceChildren(); board.style.setProperty('--unit',100/hours+'%')
+  const axis=add(board,'div','','track axis')
+  for(let i=0;i<=hours;i++) add(axis,'span',String(opening+i).padStart(2,'0')).style.left=i*100/hours+'%'
+  const pos=t=>(Number(t.slice(11,13))+Number(t.slice(14))/60-opening)*100/hours
+  for(const p of posts){
+    const lane=add(board,'div','','track lane'), ends=[]
+    add(lane,'b',p.name)
+    for(const r of rows.filter(x=>x.post_id===p.id)){
+      let line=ends.findIndex(end=>end<=r.start)
+      if(line<0) line=ends.length
+      ends[line]=r.end
+      const slot=add(lane,'button',r.client,line?'slot extra':'slot')
+      slot.title=[p.name,r.start.slice(11)+'–'+r.end.slice(11),r.service,r.client].join(' · ')
+      slot.setAttribute('aria-label',slot.title)
+      Object.assign(slot.style,{left:pos(r.start)+'%',width:pos(r.end)-pos(r.start)+'%',top:line*44+2+'px'})
+      slot.onclick=()=>{if(confirm(slot.title+'\nОтменить запись?')) run(()=>cancelSlot(r.id))}
+    }
+    lane.style.height=44*Math.max(1,ends.length)+'px'
+  }
+}
+function showTimes(){
+  const list=windows.filter(w=>w.post_id===Number(post.value))
+  el('windows').textContent=list.length?'Свободно с '+list.map(w=>w.start+' до '+w.end).join(', с '):'Нет свободных окон'
+  time.value=list[0]?.start || ''
+}
+async function refresh(){
+  el('note').textContent=demo.checked?'Отдельная временная база. Проверка и запись идут порознь, поэтому время достанется обоим.':'Основная база. Один клиент получит запись, второй увидит отказ, если время было свободно.'
+  draw(await api('/bookings?date='+day.value))
+  windows=await api('/free?date='+day.value+'&service='+service.value)
+  const old=post.value
+  post.replaceChildren()
+  for(const p of config.posts.filter(p=>windows.some(w=>w.post_id===p.id))) add(post,'option',p.name).value=p.id
+  if(windows.some(w=>w.post_id===Number(old))) post.value=old
+  showTimes()
+}
+async function cancelSlot(id){
+  el('message').textContent=await api('/bookings/'+id+'/cancel',{})
+  await refresh()
+}
+async function submitBookings(pair){
+  if(!post.value || !time.value) throw Error('Выберите свободное время')
+  const data={service_id:Number(service.value),post_id:Number(post.value),start:day.value+'T'+time.value}
+  const answers=el('answers')
+  answers.replaceChildren()
+  if(pair){
+    const results=await Promise.all([1,2].map(i=>api('/bookings',{...data,client:'Клиент '+i},true)))
+    results.forEach((result,i)=>add(answers,'div','Клиент '+(i+1)+' · '+result))
+  }else el('message').textContent=await api('/bookings',{...data,client:el('client').value})
+  await refresh()
+}
+// Дату собираем строкой: valueAsDate и stepUp есть не во всех браузерах.
+function setDay(year,month,date){
+  const d=new Date(year,month,date), two=n=>String(n).padStart(2,'0')
+  day.value=d.getFullYear()+'-'+two(d.getMonth()+1)+'-'+two(d.getDate())
+}
+function moveDay(step){
+  const [year,month,date]=day.value.split('-').map(Number)
+  setDay(year,month-1,date+step); change()
+}
+function change(){el('answers').replaceChildren(); run(refresh)}
+el('prev').onclick=()=>moveDay(-1)
+el('next').onclick=()=>moveDay(1)
+day.onchange=service.onchange=demo.onchange=change
+post.onchange=showTimes
+el('form').onsubmit=e=>{e.preventDefault();run(()=>submitBookings(false))}
+el('race').onclick=()=>run(()=>submitBookings(true))
+run(async()=>{
+  const now=new Date()
+  setDay(now.getFullYear(),now.getMonth(),now.getDate()+1)
+  config=await api('/posts')
+  el('hours').textContent='Ежедневно · '+config.opening+':00–'+config.closing+':00'
+  for(const s of await api('/services')) add(service,'option',s.name+' · '+s.duration+' мин · '+s.price.toLocaleString('ru-RU')+' ₸').value=s.id
+  await refresh()
+})
+</script>
+</html>
